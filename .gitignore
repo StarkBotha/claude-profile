@@ -1,0 +1,11 @@
+# NEVER commit real Claude credentials or saved profiles.
+# Saved profiles are full credential files (access + refresh tokens).
+.credentials.json
+*.credentials.json
+profiles/
+*.profile.json
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/

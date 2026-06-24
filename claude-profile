@@ -1,0 +1,126 @@
+#!/usr/bin/env zsh
+# claude-profile — switch between Claude Code accounts
+# Usage:
+#   claude-profile save <name>    save current credentials as profile
+#   claude-profile use <name>     switch to saved profile
+#   claude-profile list           list saved profiles + active marker
+#   claude-profile current        show active profile info
+#   claude-profile delete <name>  delete a saved profile
+
+CREDS=~/.claude/.credentials.json
+PROFILES_DIR=~/.claude/profiles
+
+mkdir -p "$PROFILES_DIR"
+
+_current_profile() {
+    # Find which profile matches current credentials
+    local current_sum
+    current_sum=$(sha256sum "$CREDS" 2>/dev/null | awk '{print $1}')
+    for f in "$PROFILES_DIR"/*.json(N); do
+        local sum
+        sum=$(sha256sum "$f" | awk '{print $1}')
+        if [[ "$sum" == "$current_sum" ]]; then
+            basename "$f" .json
+            return
+        fi
+    done
+    echo "(unsaved)"
+}
+
+_profile_info() {
+    local file=$1
+    python3 -c "
+import json, sys, datetime
+try:
+    d = json.load(open('$file'))
+    o = d.get('claudeAiOauth', {})
+    sub = o.get('subscriptionType', 'unknown')
+    tier = o.get('rateLimitTier', 'unknown')
+    exp = o.get('expiresAt', 0)
+    exp_str = datetime.datetime.fromtimestamp(exp/1000).strftime('%Y-%m-%d %H:%M') if exp else 'unknown'
+    print(f'  subscription={sub}  tier={tier}  expires={exp_str}')
+except Exception as e:
+    print(f'  (could not parse: {e})')
+" 2>/dev/null
+}
+
+case "$1" in
+    save)
+        [[ -z "$2" ]] && { echo "Usage: claude-profile save <name>"; exit 1 }
+        if [[ ! -f "$CREDS" ]]; then
+            echo "No credentials file found at $CREDS"
+            exit 1
+        fi
+        cp "$CREDS" "$PROFILES_DIR/$2.json"
+        chmod 600 "$PROFILES_DIR/$2.json"
+        echo "Saved current credentials as profile '$2'"
+        _profile_info "$PROFILES_DIR/$2.json"
+        ;;
+
+    use)
+        [[ -z "$2" ]] && { echo "Usage: claude-profile use <name>"; exit 1 }
+        local target="$PROFILES_DIR/$2.json"
+        if [[ ! -f "$target" ]]; then
+            echo "Profile '$2' not found. Available:"
+            "$0" list
+            exit 1
+        fi
+        cp "$target" "$CREDS"
+        chmod 600 "$CREDS"
+        echo "Switched to profile '$2'"
+        _profile_info "$CREDS"
+        ;;
+
+    list)
+        local active
+        active=$(_current_profile)
+        local found=0
+        for f in "$PROFILES_DIR"/*.json(N); do
+            found=1
+            local name
+            name=$(basename "$f" .json)
+            if [[ "$name" == "$active" ]]; then
+                printf " * %-20s (active)\n" "$name"
+            else
+                printf "   %-20s\n" "$name"
+            fi
+            _profile_info "$f"
+        done
+        if [[ $found -eq 0 ]]; then
+            echo "No profiles saved yet. Run: claude-profile save <name>"
+        fi
+        if [[ "$active" == "(unsaved)" ]]; then
+            echo ""
+            echo "Current credentials not saved as any profile."
+        fi
+        ;;
+
+    current)
+        local active
+        active=$(_current_profile)
+        echo "Active profile: $active"
+        _profile_info "$CREDS"
+        ;;
+
+    delete)
+        [[ -z "$2" ]] && { echo "Usage: claude-profile delete <name>"; exit 1 }
+        local target="$PROFILES_DIR/$2.json"
+        if [[ ! -f "$target" ]]; then
+            echo "Profile '$2' not found."
+            exit 1
+        fi
+        rm "$target"
+        echo "Deleted profile '$2'"
+        ;;
+
+    *)
+        echo "claude-profile — switch between Claude Code accounts"
+        echo ""
+        echo "Commands:"
+        echo "  save <name>    save current credentials as named profile"
+        echo "  use  <name>    switch to saved profile"
+        echo "  list           list profiles (active marked with *)"
+        echo "  current        show active profile info"
+        echo "  delete <name>  delete a saved profile"
+        ;;
+esac
